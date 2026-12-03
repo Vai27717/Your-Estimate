@@ -49,7 +49,7 @@
 
     <script type="module">
         import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-        import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+        import { getFirestore, doc, getDoc, setDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyBaaV8A69XqckjnVuMCy6F5GyEuqRJvt_Y",
@@ -84,6 +84,10 @@
                         customerSignature,
                         acceptedAt: new Date().toISOString()
                     }, { merge: true });
+                },
+                async deleteCustomerSignature(estimateNumber) {
+                    const ref = doc(db, "apps", "vaibhav_enterprises_data", "estimateSignatures", String(estimateNumber));
+                    await deleteDoc(ref);
                 }
             };
         })();
@@ -196,7 +200,9 @@
                         </select>
                         <button type="button" id="load-selected-btn" class="w-full md:w-auto p-2.5 bg-blue-500 text-white rounded-lg font-semibold hover:bg-blue-600 transition duration-200">Load</button>
                         <button type="button" id="delete-selected-btn" class="w-full md:w-auto p-2.5 bg-red-500 text-white rounded-lg font-semibold hover:bg-red-600 transition duration-200">Delete</button>
+                        <button type="button" id="delete-customer-signature-btn" class="w-full p-2.5 bg-gray-700 text-white rounded-lg font-semibold hover:bg-gray-800 transition duration-200">Delete Customer Signature (Owner Only)</button>
                     </div>
+                    <p class="text-xs text-gray-500 mt-2">This owner-side control removes the saved signature for the selected estimate from Firestore. It is not shown in Customer View.</p>
                 </div>
             </form>
         </div>
@@ -475,6 +481,43 @@ const convertNumberToEnglishWords = (num) => {
                 return value;
             };
 
+            // Escape imported text before inserting it into the Customer View/PDF HTML.
+            const escapeDescriptionHtml = (value) => String(value || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+
+            // Survey-imported descriptions may arrive as one continuous string.
+            // Add visual breaks at category headers and common measurement/detail labels.
+            const formatDescriptionHtml = (description) => {
+                let value = String(description || '').trim();
+                if (!value) return '';
+
+                // If a description was stored as JSON, make it readable without changing its content.
+                try {
+                    const parsed = JSON.parse(value);
+                    if (parsed && typeof parsed === 'object') {
+                        value = Array.isArray(parsed)
+                            ? parsed.map(entry => typeof entry === 'string' ? entry : JSON.stringify(entry)).join(' | ')
+                            : Object.entries(parsed).map(([key, val]) => `${key}: ${typeof val === 'object' ? JSON.stringify(val) : val}`).join(' | ');
+                    }
+                } catch (_) {}
+
+                value = value
+                    .replace(/\r\n|\n|\r/g, '\n')
+                    .replace(/<br\s*\/?\s*>/gi, '\n')
+                    .replace(/\s*\|\s*(?=(?:Length|Height|Width|Depth|Qty|Quantity|Point|Location|Pipe Size|Material(?: \/ Brand)?|Brand|Note|Category Total|Sub Total|Total)\s*:)/gi, '\n')
+                    // Start a new block when a Survey category + subcategory + work type sequence appears.
+                    .replace(/\s*([A-Z][A-Za-z0-9 &()/.-]{1,45}\s*\|\s*[A-Z][A-Za-z0-9 &()/.-]{1,55}\s*\|\s*(?:New Work|Old Work|Repair Work|Replacement Work|Existing Work))/g, '\n\n$1')
+                    .replace(/\s*\|\s*(?=[A-Z][A-Za-z /&-]{2,35}\s+Total\s*:)/g, '\n')
+                    .replace(/[ \t]+\n/g, '\n')
+                    .replace(/\n{3,}/g, '\n\n');
+
+                return escapeDescriptionHtml(value).replace(/\n/g, '<br>');
+            };
+
             // --- Fixed Cost Breakdown (PDF and Customer View) ---
             const costBreakdownPdfHtml = () => `
                 <div style="margin-top:20px;font-family:Arial,sans-serif;">
@@ -538,7 +581,7 @@ const convertNumberToEnglishWords = (num) => {
                 let itemsHtml = items.length > 0 ? items.map((item, index) => `
                     <tr>
                         <td style="border: 1px solid #ddd; padding: 8px; text-align: left;">${index + 1}</td>
-                        <td style="border: 1px solid #ddd; padding: 8px; text-align: left;">${index === 0 ? `<strong>${data.workTitle || ''}</strong>` : ''}${item.name ? `${index === 0 ? '<br>' : ''}${item.name}` : ''}${getCleanItemDescription(item.description, data.workTitle) ? `<br>${getCleanItemDescription(item.description, data.workTitle)}` : ''}</td>
+                        <td style="border: 1px solid #ddd; padding: 8px; text-align: left;">${index === 0 ? `<strong>${data.workTitle || ''}</strong>` : ''}${item.name ? `${index === 0 ? '<br>' : ''}${item.name}` : ''}${getCleanItemDescription(item.description, data.workTitle) ? `<div style="margin-top:5px;line-height:1.45;overflow-wrap:anywhere;">${formatDescriptionHtml(getCleanItemDescription(item.description, data.workTitle))}</div>` : ''}</td>
                         <td style="border: 1px solid #ddd; padding: 8px; text-align: right;">${item.quantity}</td>
                         <td style="border: 1px solid #ddd; padding: 8px; text-align: left;">${item.unit}</td>
                         <td style="border: 1px solid #ddd; padding: 8px; text-align: right;">₹ ${parseFloat(item.rate).toFixed(2)}</td>
@@ -761,7 +804,7 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                                             itemRow.className = 'read-only-item-row mb-2';
                                             itemRow.innerHTML = `
                                                 <div class="font-medium text-gray-800">${item.name || ''}</div>
-                                                ${getCleanItemDescription(item.description, estimateData.workTitle) ? `<div class="text-sm text-gray-600 mb-2">${getCleanItemDescription(item.description, estimateData.workTitle)}</div>` : ''}
+                                                ${getCleanItemDescription(item.description, estimateData.workTitle) ? `<div class="text-sm text-gray-600 mb-2 leading-relaxed break-words">${formatDescriptionHtml(getCleanItemDescription(item.description, estimateData.workTitle))}</div>` : ''}
                                                 <div class="text-sm text-gray-600">Qty: ${item.quantity || 0} ${item.unit || ''} | Rate: ₹ ${parseFloat(item.rate || 0).toFixed(2)} | Total: ₹ ${parseFloat(item.total || 0).toFixed(2)}</div>
                                             `;
                                             itemsContainerDisplay.appendChild(itemRow);
@@ -880,6 +923,7 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                 const savedEstimatesDropdown = document.getElementById('saved-estimates-dropdown');
                 const loadSelectedBtn = document.getElementById('load-selected-btn');
                 const deleteSelectedBtn = document.getElementById('delete-selected-btn');
+                const deleteCustomerSignatureBtn = document.getElementById('delete-customer-signature-btn');
                 let loadedEstimates = [];
 
                 const loadEstimatesToDropdown = async () => {
@@ -1170,6 +1214,28 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                         }
                     } else {
                         showMessage(messageBoxCreator, 'Please select an estimate to load.', 'red');
+                    }
+                });
+
+                // Owner-side signature removal. This button exists only in Creator View.
+                deleteCustomerSignatureBtn.addEventListener('click', async () => {
+                    const estimateNumber = savedEstimatesDropdown.value;
+                    if (!estimateNumber) {
+                        showMessage(messageBoxCreator, 'Please select an estimate first.', 'red');
+                        return;
+                    }
+                    if (!confirm(`Delete the saved customer signature for ${estimateNumber}? This cannot be undone.`)) return;
+
+                    try {
+                        showLoading();
+                        const signatureStore = await window.veSignatureStore;
+                        await signatureStore.deleteCustomerSignature(estimateNumber);
+                        showMessage(messageBoxCreator, `Saved customer signature for ${estimateNumber} deleted successfully.`, 'green');
+                    } catch (error) {
+                        console.error('Unable to delete customer signature:', error);
+                        showMessage(messageBoxCreator, 'Could not delete the saved signature. Please check your connection and Firestore permissions.', 'red');
+                    } finally {
+                        hideLoading();
                     }
                 });
 
