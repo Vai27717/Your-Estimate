@@ -243,7 +243,7 @@
                             <span>Subtotal</span>
                             <span id="subtotal-display"></span>
                         </div>
-                        <div class="flex justify-between font-semibold text-gray-700">
+                        <div id="discount-summary-row" class="flex justify-between font-semibold text-gray-700" hidden style="display:none !important;">
                             <span>Discount</span>
                             <span id="discount-display"></span>
                         </div>
@@ -481,43 +481,6 @@ const convertNumberToEnglishWords = (num) => {
                 return value;
             };
 
-            // Escape imported text before inserting it into the Customer View/PDF HTML.
-            const escapeDescriptionHtml = (value) => String(value || '')
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#39;');
-
-            // Survey-imported descriptions may arrive as one continuous string.
-            // Add visual breaks at category headers and common measurement/detail labels.
-            const formatDescriptionHtml = (description) => {
-                let value = String(description || '').trim();
-                if (!value) return '';
-
-                // If a description was stored as JSON, make it readable without changing its content.
-                try {
-                    const parsed = JSON.parse(value);
-                    if (parsed && typeof parsed === 'object') {
-                        value = Array.isArray(parsed)
-                            ? parsed.map(entry => typeof entry === 'string' ? entry : JSON.stringify(entry)).join(' | ')
-                            : Object.entries(parsed).map(([key, val]) => `${key}: ${typeof val === 'object' ? JSON.stringify(val) : val}`).join(' | ');
-                    }
-                } catch (_) {}
-
-                value = value
-                    .replace(/\r\n|\n|\r/g, '\n')
-                    .replace(/<br\s*\/?\s*>/gi, '\n')
-                    .replace(/\s*\|\s*(?=(?:Length|Height|Width|Depth|Qty|Quantity|Point|Location|Pipe Size|Material(?: \/ Brand)?|Brand|Note|Category Total|Sub Total|Total)\s*:)/gi, '\n')
-                    // Start a new block when a Survey category + subcategory + work type sequence appears.
-                    .replace(/\s*([A-Z][A-Za-z0-9 &()/.-]{1,45}\s*\|\s*[A-Z][A-Za-z0-9 &()/.-]{1,55}\s*\|\s*(?:New Work|Old Work|Repair Work|Replacement Work|Existing Work))/g, '\n\n$1')
-                    .replace(/\s*\|\s*(?=[A-Z][A-Za-z /&-]{2,35}\s+Total\s*:)/g, '\n')
-                    .replace(/[ \t]+\n/g, '\n')
-                    .replace(/\n{3,}/g, '\n\n');
-
-                return escapeDescriptionHtml(value).replace(/\n/g, '<br>');
-            };
-
             // --- Fixed Cost Breakdown (PDF and Customer View) ---
             const costBreakdownPdfHtml = () => `
                 <div style="margin-top:20px;font-family:Arial,sans-serif;">
@@ -579,13 +542,13 @@ const convertNumberToEnglishWords = (num) => {
                 const customerSignature = signatures.customerSignature || '';
                 const items = JSON.parse(data.items);
                 let itemsHtml = items.length > 0 ? items.map((item, index) => `
-                    <tr>
-                        <td style="border: 1px solid #ddd; padding: 8px; text-align: left;">${index + 1}</td>
-                        <td style="border: 1px solid #ddd; padding: 8px; text-align: left;">${index === 0 ? `<strong>${data.workTitle || ''}</strong>` : ''}${item.name ? `${index === 0 ? '<br>' : ''}${item.name}` : ''}${getCleanItemDescription(item.description, data.workTitle) ? `<div style="margin-top:5px;line-height:1.45;overflow-wrap:anywhere;">${formatDescriptionHtml(getCleanItemDescription(item.description, data.workTitle))}</div>` : ''}</td>
-                        <td style="border: 1px solid #ddd; padding: 8px; text-align: right;">${item.quantity}</td>
-                        <td style="border: 1px solid #ddd; padding: 8px; text-align: left;">${item.unit}</td>
-                        <td style="border: 1px solid #ddd; padding: 8px; text-align: right;">₹ ${parseFloat(item.rate).toFixed(2)}</td>
-                        <td style="border: 1px solid #ddd; padding: 8px; text-align: right;">₹ ${parseFloat(item.total).toFixed(2)}</td>
+                    <tr style="page-break-inside: avoid; break-inside: avoid;">
+                        <td style="border: 1px solid #ddd; padding: 8px; text-align: left; vertical-align: top; line-height: 1.4; overflow-wrap: anywhere;">${index + 1}</td>
+                        <td style="border: 1px solid #ddd; padding: 8px; text-align: left; vertical-align: top; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; word-break: normal;">${index === 0 ? `<strong>${data.workTitle || ''}</strong>` : ''}${item.name ? `${index === 0 ? '<br>' : ''}${item.name}` : ''}${getCleanItemDescription(item.description, data.workTitle) ? `<br>${getCleanItemDescription(item.description, data.workTitle)}` : ''}</td>
+                        <td style="border: 1px solid #ddd; padding: 6px 3px; text-align: right; vertical-align: top; line-height: 1.4; white-space: nowrap;">${item.quantity}</td>
+                        <td style="border: 1px solid #ddd; padding: 6px 3px; text-align: left; vertical-align: top; line-height: 1.4; white-space: nowrap;">${item.unit}</td>
+                        <td style="border: 1px solid #ddd; padding: 6px 3px; text-align: right; vertical-align: top; line-height: 1.4; white-space: nowrap;">₹ ${parseFloat(item.rate).toFixed(2)}</td>
+                        <td style="border: 1px solid #ddd; padding: 6px 3px; text-align: right; vertical-align: top; line-height: 1.4; white-space: nowrap;">₹ ${parseFloat(item.total).toFixed(2)}</td>
                     </tr>
                 `).join('') : `<tr><td colspan="6" style="border: 1px solid #ddd; padding: 8px; text-align: center;">No items in this estimate.</td></tr>`;
 
@@ -594,7 +557,7 @@ const convertNumberToEnglishWords = (num) => {
                 ` : '';
 
                 const pdfContent = `
-                    <div style="font-family: Arial, sans-serif; padding: 20px;">
+                    <div style="font-family: Arial, sans-serif; padding: 20px; box-sizing: border-box; width: 100%; overflow: visible; overflow-wrap: anywhere; word-break: normal; line-height: 1.4;">
                         <div style="text-align: center; border-bottom: 2px solid #ff8c00; padding-bottom: 10px;">
                             <h1 style="margin: 0; font-size: 24px; font-weight: bold; color: #ff8c00;">Vaibhav Enterprises</h1>
                             <p style="margin: 5px 0;">Anand Nagar, Near Kalyani Nursing Home, Lohegaon, Pune - 17</p>
@@ -616,15 +579,23 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                             </div>
                         </div>
                         <div style="margin-top: 20px;">
-                            <table style="width: 100%; border-collapse: collapse;">
+                            <table style="width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px;">
+                                <colgroup>
+                                    <col style="width: 7%;">
+                                    <col style="width: 43%;">
+                                    <col style="width: 9%;">
+                                    <col style="width: 9%;">
+                                    <col style="width: 16%;">
+                                    <col style="width: 16%;">
+                                </colgroup>
                                 <thead>
                                     <tr style="background-color: #f2f2f2;">
-                                        <th style="border: 1px solid #ddd; padding: 8px; text-align: left;">Sr. No.</th>
-                                        <th style="border: 1px solid #ddd; padding: 8px; text-align: left;">Particular / Description</th>
-                                        <th style="border: 1px solid #ddd; padding: 8px; text-align: right;">Qty</th>
-                                        <th style="border: 1px solid #ddd; padding: 8px; text-align: left;">Unit</th>
-                                        <th style="border: 1px solid #ddd; padding: 8px; text-align: right;">Rate</th>
-                                        <th style="border: 1px solid #ddd; padding: 8px; text-align: right;">Amount</th>
+                                        <th style="border: 1px solid #ddd; padding: 6px 4px; text-align: left;">Sr. No.</th>
+                                        <th style="border: 1px solid #ddd; padding: 6px 4px; text-align: left;">Particular / Description</th>
+                                        <th style="border: 1px solid #ddd; padding: 6px 3px; text-align: right;">Qty</th>
+                                        <th style="border: 1px solid #ddd; padding: 6px 3px; text-align: left;">Unit</th>
+                                        <th style="border: 1px solid #ddd; padding: 6px 3px; text-align: right; white-space: nowrap;">Rate</th>
+                                        <th style="border: 1px solid #ddd; padding: 6px 3px; text-align: right; white-space: nowrap;">Amount</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -659,10 +630,11 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                     </div>
                 `;
                 const options = {
-                    margin: 10,
+                    margin: [12, 10, 12, 10],
                     filename: `Estimate_${data.estimateNumber}.pdf`,
                     image: { type: 'jpeg', quality: 0.98 },
-                    html2canvas: { scale: 2 },
+                    html2canvas: { scale: 2, useCORS: true, scrollY: 0 },
+                    pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] },
                     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
                 };
                 html2pdf().from(pdfContent).set(options).save();
@@ -789,7 +761,24 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                                 document.getElementById('estimate-number-display').textContent = estimateData.estimateNumber;
                                 document.getElementById('date-display').textContent = formatDate(estimateData.date);
                                 document.getElementById('subtotal-display').textContent = `₹ ${parseFloat(estimateData.subtotal).toFixed(2)}`;
-                                document.getElementById('discount-display').textContent = `${parseFloat(estimateData.discount)}%`;
+                                // Show the customer Discount row only when a positive discount
+                                // was actually entered in the main Estimate form.
+                                const rawDiscount = estimateData.discount;
+                                const discountText = String(rawDiscount ?? '').trim();
+                                const discountMatch = discountText.replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+                                const discountValue = discountMatch ? Number(discountMatch[0]) : 0;
+                                document.getElementById('discount-display').textContent = `${discountValue}%`;
+                                const discountSummaryRow = document.getElementById('discount-summary-row');
+                                const hasDiscount = discountText !== '' && Number.isFinite(discountValue) && discountValue > 0;
+                                if (!hasDiscount) {
+                                    discountSummaryRow.hidden = true;
+                                    discountSummaryRow.classList.add('hidden');
+                                    discountSummaryRow.style.setProperty('display', 'none', 'important');
+                                } else {
+                                    discountSummaryRow.hidden = false;
+                                    discountSummaryRow.classList.remove('hidden');
+                                    discountSummaryRow.style.setProperty('display', 'flex', 'important');
+                                }
                                 document.getElementById('grand-total-display').textContent = `₹ ${parseFloat(estimateData.grandTotal).toFixed(2)}`;
                                 const grandTotalAmount = parseFloat(estimateData.grandTotal) || 0;
                                 document.getElementById('amount-in-words-display').textContent = convertNumberToEnglishWords(grandTotalAmount);
@@ -804,7 +793,7 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                                             itemRow.className = 'read-only-item-row mb-2';
                                             itemRow.innerHTML = `
                                                 <div class="font-medium text-gray-800">${item.name || ''}</div>
-                                                ${getCleanItemDescription(item.description, estimateData.workTitle) ? `<div class="text-sm text-gray-600 mb-2 leading-relaxed break-words">${formatDescriptionHtml(getCleanItemDescription(item.description, estimateData.workTitle))}</div>` : ''}
+                                                ${getCleanItemDescription(item.description, estimateData.workTitle) ? `<div class="text-sm text-gray-600 mb-2">${getCleanItemDescription(item.description, estimateData.workTitle)}</div>` : ''}
                                                 <div class="text-sm text-gray-600">Qty: ${item.quantity || 0} ${item.unit || ''} | Rate: ₹ ${parseFloat(item.rate || 0).toFixed(2)} | Total: ₹ ${parseFloat(item.total || 0).toFixed(2)}</div>
                                             `;
                                             itemsContainerDisplay.appendChild(itemRow);
