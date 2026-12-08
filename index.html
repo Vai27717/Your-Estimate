@@ -6,9 +6,6 @@
     <title>Estimate</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.9.3/html2pdf.bundle.min.js"></script>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script>
         tailwind.config = {
             theme: {
@@ -48,26 +45,6 @@
             border-radius: 0.5rem;
             box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
         }
-
-        /* Vaibhav Enterprises dark theme: Customer View only */
-        body.ve-customer-mode { background: radial-gradient(ellipse at 15% 0%,#1a3550 0%,#0b1220 48%,#080e19 100%) !important; color:#e8f0fa; }
-        body.ve-customer-mode > .container-fluid { background:#121d2d !important; border:1px solid #2b3b52; color:#e8f0fa; }
-        body.ve-customer-mode #customer-view .bg-gray-50,
-        body.ve-customer-mode #customer-view .read-only-item-row { background:#172437 !important; border:1px solid #2b3b52; color:#e8f0fa !important; box-shadow:none; }
-        body.ve-customer-mode #customer-view h2,
-        body.ve-customer-mode #customer-view .text-gray-700,
-        body.ve-customer-mode #customer-view .text-gray-800,
-        body.ve-customer-mode #customer-view .text-gray-600,
-        body.ve-customer-mode #customer-view .text-gray-500 { color:#e8f0fa !important; }
-        body.ve-customer-mode #customer-view .text-gray-600 { color:#b8c8da !important; }
-        body.ve-customer-mode #customer-view #customer-signature-canvas { background:#f8fafc !important; border:1px solid #64748b !important; }
-        body.ve-customer-mode #customer-view #clear-customer-signature { background:#26384d !important; color:#e8f0fa !important; border:1px solid #405873; }
-        body.ve-customer-mode #customer-view button { border-radius:10px; }
-        body.ve-customer-mode #customer-view #accept-btn { background:#17618c !important; border:1px solid #2d7ca9; color:white !important; }
-        body.ve-customer-mode #customer-view #download-pdf-btn { background:#b45309 !important; border:1px solid #d97706; color:white !important; }
-        body.ve-customer-mode #customer-language-select { background:#0c1727; color:#edf6ff; border:1px solid #344a64; }
-        #customer-language-bar { background:linear-gradient(120deg,#102a43,#145374 58%,#0e7490); border:1px solid rgba(125,211,252,.25); color:#eaf6ff; }
-        #customer-language-select { min-width:140px; padding:9px 12px; border-radius:9px; }
     </style>
 
     <script type="module">
@@ -231,9 +208,9 @@
         </div>
 
         <div id="customer-view" class="hidden">
-            <div id="customer-language-bar" class="mb-4 p-4 rounded-xl flex items-center justify-between gap-3 flex-wrap">
-                <div class="font-semibold">🌐 Estimate Language</div>
-                <select id="customer-language-select" aria-label="Select estimate language">
+            <div class="mb-4 flex items-center justify-end gap-3 flex-wrap">
+                <label for="customer-language-select" class="font-semibold">🌐 Estimate Language:</label>
+                <select id="customer-language-select" class="border rounded-lg p-2 bg-white text-gray-800" aria-label="Select estimate language">
                     <option value="en" selected>English</option>
                     <option value="mr">मराठी</option>
                     <option value="hi">हिंदी</option>
@@ -337,26 +314,17 @@
 
             // --- Google Scripts URL - Please replace with your new deployed URL ---
             const googleScriptUrl = 'https://script.google.com/macros/s/AKfycbyDLEiQcAvwgJotP4YymNdPpCHWvCpbkltsrrxQDWxTrFCJ5ThdllaanrRemx9sk_K8JA/exec';
-            // Separate Apps Script deployment used only for language translation.
             const translationScriptUrl = 'https://script.google.com/macros/s/AKfycbzI1eyk1Bwg9c1ntDwKO-B6IzK72gAF3HJ0jUHRyXVHI-v2BCpmMYGv8HkGE2DWlCE_xA/exec';
-
-            // Apps Script ContentService redirects can block fetch/CORS in browsers.
-            // JSONP is used only for translation; all existing save/load requests remain unchanged.
             let veTranslationCounter = 0;
-            // Translate text in batches so changing language or creating a PDF
-            // does not issue one network request for every individual text node.
             const translateTexts = async (values, target) => {
-                const originals = values.map(value => String(value ?? ""));
+                const originals = values.map(value => String(value ?? ''));
                 if (!originals.length || target === 'en') return originals;
-
                 const translated = [];
-                const chunkSize = 100; // Apps Script accepts up to 128 texts per request.
-
+                const chunkSize = 100;
                 for (let offset = 0; offset < originals.length; offset += chunkSize) {
                     const chunk = originals.slice(offset, offset + chunkSize);
                     const callbackName = `veTranslateCallback_${Date.now()}_${++veTranslationCounter}`;
                     const script = document.createElement('script');
-
                     const result = await new Promise((resolve, reject) => {
                         let settled = false;
                         const cleanup = () => {
@@ -366,75 +334,39 @@
                             try { delete window[callbackName]; } catch (_) { window[callbackName] = undefined; }
                             script.remove();
                         };
-                        const timeout = window.setTimeout(() => {
-                            cleanup();
-                            reject(new Error('Translation request timed out. Check the Apps Script deployment and access settings.'));
-                        }, 25000);
-
+                        const timeout = window.setTimeout(() => { cleanup(); reject(new Error('Translation request timed out.')); }, 25000);
                         window[callbackName] = result => {
                             cleanup();
-                            if (result && result.status === 'success' && Array.isArray(result.translations)) {
-                                resolve(result.translations);
-                            } else {
-                                reject(new Error((result && result.message) || 'Translation service returned an error.'));
-                            }
+                            if (result && result.status === 'success' && Array.isArray(result.translations)) resolve(result.translations);
+                            else reject(new Error((result && result.message) || 'Translation service returned an error.'));
                         };
-
-                        const params = new URLSearchParams({
-                            action: 'translatebatch',
-                            source: 'en',
-                            target,
-                            texts: JSON.stringify(chunk),
-                            callback: callbackName
-                        });
-
-                        script.onerror = () => {
-                            cleanup();
-                            reject(new Error('Could not reach the translation service. Check the deployed Apps Script URL.'));
-                        };
+                        const params = new URLSearchParams({ action: 'translatebatch', source: 'en', target, texts: JSON.stringify(chunk), callback: callbackName });
+                        script.onerror = () => { cleanup(); reject(new Error('Could not reach the translation service.')); };
                         script.src = `${translationScriptUrl}?${params.toString()}`;
                         document.head.appendChild(script);
                     });
-
-                    chunk.forEach((original, index) => {
-                        translated.push(String(result[index] ?? original));
-                    });
+                    chunk.forEach((original, index) => translated.push(String(result[index] ?? original)));
                 }
-
                 return translated;
             };
-
-            const translateText = async (value, target) => {
-                const result = await translateTexts([value], target);
-                return result[0] ?? String(value ?? '');
-            };
-
             const translateHtmlText = async (html, target) => {
                 if (target === 'en') return html;
                 const template = document.createElement('template');
                 template.innerHTML = html;
                 const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
-                const nodes = [];
-                const originals = [];
-
+                const nodes = []; const originals = [];
                 while (walker.nextNode()) {
                     const node = walker.currentNode;
-                    if (node.nodeValue && node.nodeValue.trim()) {
-                        nodes.push(node);
-                        originals.push(node.nodeValue);
-                    }
+                    if (node.nodeValue && node.nodeValue.trim()) { nodes.push(node); originals.push(node.nodeValue); }
                 }
-
                 const cores = originals.map(value => value.trim());
                 const translations = await translateTexts(cores, target);
-
                 nodes.forEach((node, index) => {
                     const original = originals[index];
                     const leading = (original.match(/^\s*/) || [''])[0];
                     const trailing = (original.match(/\s*$/) || [''])[0];
                     node.nodeValue = leading + (translations[index] ?? cores[index]) + trailing;
                 });
-
                 return template.innerHTML;
             };
 
@@ -688,7 +620,7 @@ const convertNumberToEnglishWords = (num) => {
                 ` : '';
 
                 const pdfContent = `
-                    <div style="font-family: Arial, sans-serif; color: #111827; background-color: #ffffff; padding: 20px; box-sizing: border-box; width: 100%; overflow: visible; overflow-wrap: anywhere; word-break: normal; line-height: 1.4;">
+                    <div style="font-family: Arial, sans-serif; padding: 20px; box-sizing: border-box; width: 100%; overflow: visible; overflow-wrap: anywhere; word-break: normal; line-height: 1.4;">
                         <div style="text-align: center; border-bottom: 2px solid #ff8c00; padding-bottom: 10px;">
                             <h1 style="margin: 0; font-size: 24px; font-weight: bold; color: #ff8c00;">Vaibhav Enterprises</h1>
                             <p style="margin: 5px 0;">Anand Nagar, Near Kalyani Nursing Home, Lohegaon, Pune - 17</p>
@@ -764,10 +696,8 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                 const options = {
                     margin: [12, 10, 12, 10],
                     filename: `Estimate_${data.estimateNumber}.pdf`,
-                    // PNG avoids JPEG compression blur around small text and Devanagari glyphs.
-                    image: { type: 'png' },
-                    // Render at higher resolution so text remains sharper in the A4 PDF.
-                    html2canvas: { scale: 3, useCORS: true, scrollY: 0, backgroundColor: '#ffffff' },
+                    image: { type: 'jpeg', quality: 0.98 },
+                    html2canvas: { scale: 2, useCORS: true, scrollY: 0 },
                     pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] },
                     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
                 };
@@ -777,15 +707,11 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
 
             // If the view is for the customer
             if (isCustomerView) {
-                document.body.classList.add('ve-customer-mode');
                 creatorView.classList.add('hidden');
-                customerView.classList.remove('hidden');;
+                customerView.classList.remove('hidden');
 
                 const acceptBtn = document.getElementById('accept-btn');
                 const downloadPdfBtn = document.getElementById('download-pdf-btn');
-                const estimateId = urlParams.get('id');
-                let estimateData = null;
-                const signatureCanvas = document.getElementById('customer-signature-canvas');
                 const languageSelect = document.getElementById('customer-language-select');
                 let originalCustomerText = new Map();
                 const captureCustomerText = () => {
@@ -800,13 +726,11 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                     const target = languageSelect.value || 'en';
                     languageSelect.disabled = true;
                     try {
-                        const activeEntries = Array.from(originalCustomerText.entries())
-                            .filter(([node]) => node.isConnected);
-                        const originals = activeEntries.map(([, original]) => original);
+                        const entries = Array.from(originalCustomerText.entries()).filter(([node]) => node.isConnected);
+                        const originals = entries.map(([, original]) => original);
                         const cores = originals.map(original => original.trim());
                         const translations = await translateTexts(cores, target);
-
-                        activeEntries.forEach(([node], index) => {
+                        entries.forEach(([node], index) => {
                             const original = originals[index];
                             const leading = (original.match(/^\s*/) || [''])[0];
                             const trailing = (original.match(/\s*$/) || [''])[0];
@@ -819,6 +743,9 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                     } finally { languageSelect.disabled = false; }
                 };
                 languageSelect.addEventListener('change', applyCustomerLanguage);
+                const estimateId = urlParams.get('id');
+                let estimateData = null;
+                const signatureCanvas = document.getElementById('customer-signature-canvas');
                 const signatureCtx = signatureCanvas.getContext('2d');
                 const clearSignatureBtn = document.getElementById('clear-customer-signature');
                 const signatureStatus = document.getElementById('signature-status');
@@ -978,7 +905,6 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                                     itemsContainerDisplay.insertAdjacentHTML('afterend', costBreakdownCustomerHtml());
                                 }
                                 captureCustomerText();
-                                if (languageSelect.value !== 'en') await applyCustomerLanguage();
 
                                 acceptBtn.addEventListener('click', async () => {
                                     if (!customerSignatureData) {
@@ -1032,25 +958,20 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                                 });
 
                                 downloadPdfBtn.addEventListener('click', async () => {
-                                    if (!estimateData || downloadPdfBtn.disabled) return;
-                                    const originalButtonText = downloadPdfBtn.textContent;
-                                    downloadPdfBtn.disabled = true;
-                                    downloadPdfBtn.textContent = 'Preparing PDF...';
-                                    try {
-                                        const signatureStore = await window.veSignatureStore;
-                                        const companySignature = await signatureStore.loadCompanySignature();
-                                        const savedCustomerSignature = await signatureStore.loadCustomerSignature(estimateData.estimateNumber);
-                                        await generatePDF(estimateData, {
-                                            customerSignature: savedCustomerSignature || customerSignatureData,
-                                            companySignature
-                                        }, languageSelect.value || 'en');
-                                        showMessage(messageBoxCustomer, 'PDF downloaded successfully.', 'green');
-                                    } catch (error) {
-                                        console.error('Error preparing signed PDF:', error);
-                                        showMessage(messageBoxCustomer, `PDF तयार करताना अडचण आली: ${error.message || 'Please try again.'}`, 'red');
-                                    } finally {
-                                        downloadPdfBtn.disabled = false;
-                                        downloadPdfBtn.textContent = originalButtonText;
+                                    if (estimateData) {
+                                        try {
+                                            const signatureStore = await window.veSignatureStore;
+                                            const companySignature = await signatureStore.loadCompanySignature();
+                                            const savedCustomerSignature = await signatureStore.loadCustomerSignature(estimateData.estimateNumber);
+                                            await generatePDF(estimateData, {
+                                                customerSignature: savedCustomerSignature || customerSignatureData,
+                                                companySignature
+                                            }, languageSelect.value || 'en');
+                                            showMessage(messageBoxCustomer, 'PDF is being downloaded.', 'green');
+                                        } catch (error) {
+                                            console.error('Error preparing signed PDF:', error);
+                                            showMessage(messageBoxCustomer, 'Unable to load signatures for the PDF. Please try again.', 'red');
+                                        }
                                     }
                                 });
                             } else {
