@@ -337,6 +337,8 @@
 
             // --- Google Scripts URL - Please replace with your new deployed URL ---
             const googleScriptUrl = 'https://script.google.com/macros/s/AKfycbyDLEiQcAvwgJotP4YymNdPpCHWvCpbkltsrrxQDWxTrFCJ5ThdllaanrRemx9sk_K8JA/exec';
+            // Separate Apps Script deployment used only for language translation.
+            const translationScriptUrl = 'https://script.google.com/macros/s/AKfycbzI1eyk1Bwg9c1ntDwKO-B6IzK72gAF3HJ0jUHRyXVHI-v2BCpmMYGv8HkGE2DWlCE_xA/exec';
 
             // Apps Script ContentService redirects can block fetch/CORS in browsers.
             // JSONP is used only for translation; all existing save/load requests remain unchanged.
@@ -353,28 +355,31 @@
                 };
                 const timeout = window.setTimeout(() => {
                     cleanup();
-                    reject(new Error('Translation request timed out. Check the Apps Script deployment.'));
+                    reject(new Error('Translation request timed out. Check the Apps Script deployment and access settings.'));
                 }, 25000);
 
                 window[callbackName] = result => {
                     window.clearTimeout(timeout);
                     cleanup();
-                    if (result && result.status === 'success') resolve(result.translatedText || original);
-                    else reject(new Error((result && result.message) || 'Translation service returned an error.'));
+                    if (result && result.status === 'success' && Array.isArray(result.translations)) {
+                        resolve(result.translations[0] || original);
+                    } else {
+                        reject(new Error((result && result.message) || 'Translation service returned an error.'));
+                    }
                 };
                 const params = new URLSearchParams({
-                    action: 'translate',
+                    action: 'translatebatch',
                     source: 'en',
                     target: target,
-                    text: original,
+                    texts: JSON.stringify([original]),
                     callback: callbackName
                 });
                 script.onerror = () => {
                     window.clearTimeout(timeout);
                     cleanup();
-                    reject(new Error('Could not reach the translation service. Redeploy the Apps Script code.'));
+                    reject(new Error('Could not reach the translation service. Check the deployed Apps Script URL.'));
                 };
-                script.src = `${googleScriptUrl}?${params.toString()}`;
+                script.src = `${translationScriptUrl}?${params.toString()}`;
                 document.head.appendChild(script);
             });
 
@@ -721,49 +726,15 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                     </div>
                 `;
                 const finalPdfContent = await translateHtmlText(pdfContent, language);
-
-                // Build a real DOM element (html2pdf cannot reliably render an HTML string).
-                // Noto Sans Devanagari ensures Marathi/Hindi glyphs are available in the PDF.
-                const pdfRoot = document.createElement('div');
-                pdfRoot.innerHTML = finalPdfContent;
-                pdfRoot.style.cssText = [
-                    'position:fixed', 'left:0', 'top:0', 'z-index:-9999',
-                    'width:794px', 'box-sizing:border-box', 'background:#ffffff',
-                    'color:#111827', 'font-family:"Noto Sans Devanagari","Noto Sans",Arial,sans-serif',
-                    'font-size:14px', 'line-height:1.45'
-                ].join(';');
-                pdfRoot.querySelectorAll('*').forEach(el => {
-                    el.style.color = el.style.color || '#111827';
-                    el.style.fontFamily = '"Noto Sans Devanagari","Noto Sans",Arial,sans-serif';
-                });
-                document.body.appendChild(pdfRoot);
-
-                try {
-                    if (document.fonts && document.fonts.load) {
-                        await Promise.all([
-                            document.fonts.load('14px "Noto Sans Devanagari"'),
-                            document.fonts.load('14px "Noto Sans"')
-                        ]);
-                        await document.fonts.ready;
-                    }
-                    const options = {
-                        margin: [12, 10, 12, 10],
-                        filename: `Estimate_${data.estimateNumber}.pdf`,
-                        image: { type: 'jpeg', quality: 0.98 },
-                        html2canvas: {
-                            scale: 2, useCORS: true, scrollY: 0,
-                            backgroundColor: '#ffffff',
-                            onclone: clonedDoc => {
-                                clonedDoc.documentElement.style.fontFamily = '"Noto Sans Devanagari","Noto Sans",Arial,sans-serif';
-                            }
-                        },
-                        pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] },
-                        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-                    };
-                    await html2pdf().set(options).from(pdfRoot).save();
-                } finally {
-                    pdfRoot.remove();
-                }
+                const options = {
+                    margin: [12, 10, 12, 10],
+                    filename: `Estimate_${data.estimateNumber}.pdf`,
+                    image: { type: 'jpeg', quality: 0.98 },
+                    html2canvas: { scale: 2, useCORS: true, scrollY: 0 },
+                    pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] },
+                    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+                };
+                html2pdf().from(finalPdfContent).set(options).save();
             };
 
 
