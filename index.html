@@ -343,45 +343,71 @@
             // Apps Script ContentService redirects can block fetch/CORS in browsers.
             // JSONP is used only for translation; all existing save/load requests remain unchanged.
             let veTranslationCounter = 0;
-            const translateText = (value, target) => new Promise((resolve, reject) => {
-                const original = String(value || '');
-                if (!original.trim() || target === 'en') return resolve(original);
+            // Translate text in batches so changing language or creating a PDF
+            // does not issue one network request for every individual text node.
+            const translateTexts = async (values, target) => {
+                const originals = values.map(value => String(value ?? ""));
+                if (!originals.length || target === 'en') return originals;
 
-                const callbackName = `veTranslateCallback_${Date.now()}_${++veTranslationCounter}`;
-                const script = document.createElement('script');
-                const cleanup = () => {
-                    try { delete window[callbackName]; } catch (_) { window[callbackName] = undefined; }
-                    script.remove();
-                };
-                const timeout = window.setTimeout(() => {
-                    cleanup();
-                    reject(new Error('Translation request timed out. Check the Apps Script deployment and access settings.'));
-                }, 25000);
+                const translated = [];
+                const chunkSize = 100; // Apps Script accepts up to 128 texts per request.
 
-                window[callbackName] = result => {
-                    window.clearTimeout(timeout);
-                    cleanup();
-                    if (result && result.status === 'success' && Array.isArray(result.translations)) {
-                        resolve(result.translations[0] || original);
-                    } else {
-                        reject(new Error((result && result.message) || 'Translation service returned an error.'));
-                    }
-                };
-                const params = new URLSearchParams({
-                    action: 'translatebatch',
-                    source: 'en',
-                    target: target,
-                    texts: JSON.stringify([original]),
-                    callback: callbackName
-                });
-                script.onerror = () => {
-                    window.clearTimeout(timeout);
-                    cleanup();
-                    reject(new Error('Could not reach the translation service. Check the deployed Apps Script URL.'));
-                };
-                script.src = `${translationScriptUrl}?${params.toString()}`;
-                document.head.appendChild(script);
-            });
+                for (let offset = 0; offset < originals.length; offset += chunkSize) {
+                    const chunk = originals.slice(offset, offset + chunkSize);
+                    const callbackName = `veTranslateCallback_${Date.now()}_${++veTranslationCounter}`;
+                    const script = document.createElement('script');
+
+                    const result = await new Promise((resolve, reject) => {
+                        let settled = false;
+                        const cleanup = () => {
+                            if (settled) return;
+                            settled = true;
+                            window.clearTimeout(timeout);
+                            try { delete window[callbackName]; } catch (_) { window[callbackName] = undefined; }
+                            script.remove();
+                        };
+                        const timeout = window.setTimeout(() => {
+                            cleanup();
+                            reject(new Error('Translation request timed out. Check the Apps Script deployment and access settings.'));
+                        }, 25000);
+
+                        window[callbackName] = result => {
+                            cleanup();
+                            if (result && result.status === 'success' && Array.isArray(result.translations)) {
+                                resolve(result.translations);
+                            } else {
+                                reject(new Error((result && result.message) || 'Translation service returned an error.'));
+                            }
+                        };
+
+                        const params = new URLSearchParams({
+                            action: 'translatebatch',
+                            source: 'en',
+                            target,
+                            texts: JSON.stringify(chunk),
+                            callback: callbackName
+                        });
+
+                        script.onerror = () => {
+                            cleanup();
+                            reject(new Error('Could not reach the translation service. Check the deployed Apps Script URL.'));
+                        };
+                        script.src = `${translationScriptUrl}?${params.toString()}`;
+                        document.head.appendChild(script);
+                    });
+
+                    chunk.forEach((original, index) => {
+                        translated.push(String(result[index] ?? original));
+                    });
+                }
+
+                return translated;
+            };
+
+            const translateText = async (value, target) => {
+                const result = await translateTexts([value], target);
+                return result[0] ?? String(value ?? '');
+            };
 
             const translateHtmlText = async (html, target) => {
                 if (target === 'en') return html;
@@ -389,17 +415,26 @@
                 template.innerHTML = html;
                 const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
                 const nodes = [];
+                const originals = [];
+
                 while (walker.nextNode()) {
                     const node = walker.currentNode;
-                    if (node.nodeValue && node.nodeValue.trim()) nodes.push(node);
+                    if (node.nodeValue && node.nodeValue.trim()) {
+                        nodes.push(node);
+                        originals.push(node.nodeValue);
+                    }
                 }
-                for (const node of nodes) {
-                    const leading = (node.nodeValue.match(/^\s*/) || [''])[0];
-                    const trailing = (node.nodeValue.match(/\s*$/) || [''])[0];
-                    const core = node.nodeValue.trim();
-                    try { node.nodeValue = leading + await translateText(core, target) + trailing; }
-                    catch (error) { console.warn('A PDF text segment could not be translated:', error); }
-                }
+
+                const cores = originals.map(value => value.trim());
+                const translations = await translateTexts(cores, target);
+
+                nodes.forEach((node, index) => {
+                    const original = originals[index];
+                    const leading = (original.match(/^\s*/) || [''])[0];
+                    const trailing = (original.match(/\s*$/) || [''])[0];
+                    node.nodeValue = leading + (translations[index] ?? cores[index]) + trailing;
+                });
+
                 return template.innerHTML;
             };
 
@@ -734,7 +769,7 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                     pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] },
                     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
                 };
-                html2pdf().from(finalPdfContent).set(options).save();
+                await html2pdf().from(finalPdfContent).set(options).save();
             };
 
 
@@ -763,13 +798,18 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                     const target = languageSelect.value || 'en';
                     languageSelect.disabled = true;
                     try {
-                        for (const [node, original] of originalCustomerText.entries()) {
-                            if (!node.isConnected) continue;
+                        const activeEntries = Array.from(originalCustomerText.entries())
+                            .filter(([node]) => node.isConnected);
+                        const originals = activeEntries.map(([, original]) => original);
+                        const cores = originals.map(original => original.trim());
+                        const translations = await translateTexts(cores, target);
+
+                        activeEntries.forEach(([node], index) => {
+                            const original = originals[index];
                             const leading = (original.match(/^\s*/) || [''])[0];
                             const trailing = (original.match(/\s*$/) || [''])[0];
-                            const core = original.trim();
-                            node.nodeValue = leading + await translateText(core, target) + trailing;
-                        }
+                            node.nodeValue = leading + (translations[index] ?? cores[index]) + trailing;
+                        });
                         document.documentElement.lang = target;
                     } catch (error) {
                         console.error('Estimate translation error:', error);
@@ -990,20 +1030,25 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                                 });
 
                                 downloadPdfBtn.addEventListener('click', async () => {
-                                    if (estimateData) {
-                                        try {
-                                            const signatureStore = await window.veSignatureStore;
-                                            const companySignature = await signatureStore.loadCompanySignature();
-                                            const savedCustomerSignature = await signatureStore.loadCustomerSignature(estimateData.estimateNumber);
-                                            await generatePDF(estimateData, {
-                                                customerSignature: savedCustomerSignature || customerSignatureData,
-                                                companySignature
-                                            }, languageSelect.value || 'en');
-                                            showMessage(messageBoxCustomer, 'PDF is being downloaded.', 'green');
-                                        } catch (error) {
-                                            console.error('Error preparing signed PDF:', error);
-                                            showMessage(messageBoxCustomer, 'Unable to load signatures for the PDF. Please try again.', 'red');
-                                        }
+                                    if (!estimateData || downloadPdfBtn.disabled) return;
+                                    const originalButtonText = downloadPdfBtn.textContent;
+                                    downloadPdfBtn.disabled = true;
+                                    downloadPdfBtn.textContent = 'Preparing PDF...';
+                                    try {
+                                        const signatureStore = await window.veSignatureStore;
+                                        const companySignature = await signatureStore.loadCompanySignature();
+                                        const savedCustomerSignature = await signatureStore.loadCustomerSignature(estimateData.estimateNumber);
+                                        await generatePDF(estimateData, {
+                                            customerSignature: savedCustomerSignature || customerSignatureData,
+                                            companySignature
+                                        }, languageSelect.value || 'en');
+                                        showMessage(messageBoxCustomer, 'PDF downloaded successfully.', 'green');
+                                    } catch (error) {
+                                        console.error('Error preparing signed PDF:', error);
+                                        showMessage(messageBoxCustomer, `PDF तयार करताना अडचण आली: ${error.message || 'Please try again.'}`, 'red');
+                                    } finally {
+                                        downloadPdfBtn.disabled = false;
+                                        downloadPdfBtn.textContent = originalButtonText;
                                     }
                                 });
                             } else {
