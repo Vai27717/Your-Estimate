@@ -45,6 +45,24 @@
             border-radius: 0.5rem;
             box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
         }
+
+        /* Vaibhav Enterprises customer estimate theme */
+        body.customer-mode { background: linear-gradient(135deg, #111827 0%, #1f2937 55%, #374151 100%) !important; color: #f9fafb; }
+        body.customer-mode > .container-fluid { background: #111827 !important; border: 1px solid rgba(245,158,11,.45); box-shadow: 0 18px 45px rgba(0,0,0,.35); }
+        body.customer-mode > .container-fluid > h1 { color: #f59e0b !important; }
+        body.customer-mode #customer-view #accept-btn,
+        body.customer-mode #customer-view #download-pdf-btn { background: #d97706 !important; color: #fff !important; }
+        body.customer-mode #customer-view #accept-btn:disabled { background: #6b7280 !important; }
+        body.customer-mode #customer-view .bg-gray-50 { background: #1f2937 !important; border: 1px solid #374151; color: #f9fafb; }
+        body.customer-mode #customer-view h2, body.customer-mode #customer-view .text-gray-700,
+        body.customer-mode #customer-view .text-gray-800, body.customer-mode #customer-view .text-gray-600,
+        body.customer-mode #customer-view .text-gray-500 { color: #f3f4f6 !important; }
+        body.customer-mode #customer-view .read-only-item-row { background: #273449 !important; border: 1px solid #475569; color: #f9fafb; }
+        body.customer-mode #customer-view canvas { background: #fff !important; border: 2px solid #f59e0b !important; }
+        body.customer-mode #customer-view #clear-customer-signature { background: #374151 !important; color: #fff !important; }
+        #customer-language-bar { background: linear-gradient(110deg, #111827, #374151); border: 1px solid #d97706; color: #fff; }
+        #customer-language-select { background: #fff; color: #111827; border: 2px solid #f59e0b; font-weight: 600; }
+
     </style>
 
     <script type="module">
@@ -208,6 +226,14 @@
         </div>
 
         <div id="customer-view" class="hidden">
+            <div id="customer-language-bar" class="mb-4 p-3 rounded-xl flex items-center justify-between gap-3">
+                <label for="customer-language-select" class="font-semibold">Select Language / भाषा निवडा</label>
+                <select id="customer-language-select" class="p-2 rounded-lg">
+                    <option value="en" selected>English</option>
+                    <option value="mr">मराठी</option>
+                    <option value="hi">हिंदी</option>
+                </select>
+            </div>
             <div class="space-y-4">
                 <div id="pdf-content">
                     <div class="bg-gray-50 p-4 rounded-lg">
@@ -528,8 +554,49 @@ const convertNumberToEnglishWords = (num) => {
                 </div>
             `;
 
-           // --- PDF Generation Function ---
-            const generatePDF = async (data, signatures = {}) => {
+                       // Customer language translation (customer page and its PDF only)
+            const veTranslationCache = new Map();
+            const veTranslateText = async (text, language) => {
+                const original = String(text || '');
+                if (!original.trim() || language === 'en') return original;
+                const key = language + '|' + original;
+                if (veTranslationCache.has(key)) return veTranslationCache.get(key);
+                try {
+                    const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl='
+                        + encodeURIComponent(language) + '&dt=t&q=' + encodeURIComponent(original);
+                    const response = await fetch(url);
+                    if (!response.ok) throw new Error('Translation service unavailable');
+                    const result = await response.json();
+                    const translated = Array.isArray(result[0]) ? result[0].map(part => part[0] || '').join('') : original;
+                    veTranslationCache.set(key, translated || original);
+                    return translated || original;
+                } catch (error) {
+                    console.warn('Estimate translation unavailable; original text retained.', error);
+                    return original;
+                }
+            };
+            const veTranslateElement = async (root, language) => {
+                const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                const nodes = [];
+                while (walker.nextNode()) {
+                    const node = walker.currentNode;
+                    if (node.nodeValue && node.nodeValue.trim()) {
+                        if (node.__veOriginalText === undefined) node.__veOriginalText = node.nodeValue;
+                        nodes.push(node);
+                    }
+                }
+                for (const node of nodes) node.nodeValue = await veTranslateText(node.__veOriginalText, language);
+            };
+            const veTranslateHtml = async (html, language) => {
+                if (language === 'en') return html;
+                const wrapper = document.createElement('div');
+                wrapper.innerHTML = html;
+                await veTranslateElement(wrapper, language);
+                return wrapper.innerHTML;
+            };
+
+// --- PDF Generation Function ---
+            const generatePDF = async (data, signatures = {}, language = 'en') => {
                 let companySignature = signatures.companySignature || '';
                 if (!companySignature) {
                     try {
@@ -637,17 +704,27 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                     pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] },
                     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
                 };
-                html2pdf().from(pdfContent).set(options).save();
+                const localizedPdfContent = await veTranslateHtml(pdfContent, language);
+                html2pdf().from(localizedPdfContent).set(options).save();
             };
 
 
             // If the view is for the customer
             if (isCustomerView) {
+                document.body.classList.add('customer-mode');
                 creatorView.classList.add('hidden');
                 customerView.classList.remove('hidden');
 
                 const acceptBtn = document.getElementById('accept-btn');
                 const downloadPdfBtn = document.getElementById('download-pdf-btn');
+                const languageSelect = document.getElementById('customer-language-select');
+                let selectedCustomerLanguage = 'en';
+                const applyCustomerLanguage = async () => {
+                    selectedCustomerLanguage = languageSelect.value || 'en';
+                    await veTranslateElement(document.getElementById('customer-view'), selectedCustomerLanguage);
+                    document.documentElement.lang = selectedCustomerLanguage;
+                };
+                languageSelect.addEventListener('change', applyCustomerLanguage);
                 const estimateId = urlParams.get('id');
                 let estimateData = null;
                 const signatureCanvas = document.getElementById('customer-signature-canvas');
@@ -809,6 +886,7 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                                 if (shouldShowCostBreakdown(estimateData.workTitle)) {
                                     itemsContainerDisplay.insertAdjacentHTML('afterend', costBreakdownCustomerHtml());
                                 }
+                                await applyCustomerLanguage();
 
                                 acceptBtn.addEventListener('click', async () => {
                                     if (!customerSignatureData) {
@@ -870,7 +948,7 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                                             await generatePDF(estimateData, {
                                                 customerSignature: savedCustomerSignature || customerSignatureData,
                                                 companySignature
-                                            });
+                                            }, selectedCustomerLanguage);
                                             showMessage(messageBoxCustomer, 'PDF is being downloaded.', 'green');
                                         } catch (error) {
                                             console.error('Error preparing signed PDF:', error);
