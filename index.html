@@ -6,6 +6,9 @@
     <title>Estimate</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.9.3/html2pdf.bundle.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script>
         tailwind.config = {
             theme: {
@@ -335,17 +338,45 @@
             // --- Google Scripts URL - Please replace with your new deployed URL ---
             const googleScriptUrl = 'https://script.google.com/macros/s/AKfycbyDLEiQcAvwgJotP4YymNdPpCHWvCpbkltsrrxQDWxTrFCJ5ThdllaanrRemx9sk_K8JA/exec';
 
-            // Uses the existing Apps Script LanguageApp translation action (en/mr/hi).
-            const translateText = async (value, target) => {
+            // Apps Script ContentService redirects can block fetch/CORS in browsers.
+            // JSONP is used only for translation; all existing save/load requests remain unchanged.
+            let veTranslationCounter = 0;
+            const translateText = (value, target) => new Promise((resolve, reject) => {
                 const original = String(value || '');
-                if (!original.trim() || target === 'en') return original;
-                const url = `${googleScriptUrl}?action=translate&source=en&target=${encodeURIComponent(target)}&text=${encodeURIComponent(original)}`;
-                const response = await fetch(url);
-                if (!response.ok) throw new Error('Translation service is unavailable.');
-                const result = await response.json();
-                if (result.status !== 'success') throw new Error(result.message || 'Translation failed.');
-                return result.translatedText || original;
-            };
+                if (!original.trim() || target === 'en') return resolve(original);
+
+                const callbackName = `veTranslateCallback_${Date.now()}_${++veTranslationCounter}`;
+                const script = document.createElement('script');
+                const cleanup = () => {
+                    try { delete window[callbackName]; } catch (_) { window[callbackName] = undefined; }
+                    script.remove();
+                };
+                const timeout = window.setTimeout(() => {
+                    cleanup();
+                    reject(new Error('Translation request timed out. Check the Apps Script deployment.'));
+                }, 25000);
+
+                window[callbackName] = result => {
+                    window.clearTimeout(timeout);
+                    cleanup();
+                    if (result && result.status === 'success') resolve(result.translatedText || original);
+                    else reject(new Error((result && result.message) || 'Translation service returned an error.'));
+                };
+                const params = new URLSearchParams({
+                    action: 'translate',
+                    source: 'en',
+                    target: target,
+                    text: original,
+                    callback: callbackName
+                });
+                script.onerror = () => {
+                    window.clearTimeout(timeout);
+                    cleanup();
+                    reject(new Error('Could not reach the translation service. Redeploy the Apps Script code.'));
+                };
+                script.src = `${googleScriptUrl}?${params.toString()}`;
+                document.head.appendChild(script);
+            });
 
             const translateHtmlText = async (html, target) => {
                 if (target === 'en') return html;
@@ -690,15 +721,49 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                     </div>
                 `;
                 const finalPdfContent = await translateHtmlText(pdfContent, language);
-                const options = {
-                    margin: [12, 10, 12, 10],
-                    filename: `Estimate_${data.estimateNumber}.pdf`,
-                    image: { type: 'jpeg', quality: 0.98 },
-                    html2canvas: { scale: 2, useCORS: true, scrollY: 0 },
-                    pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] },
-                    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-                };
-                html2pdf().from(finalPdfContent).set(options).save();
+
+                // Build a real DOM element (html2pdf cannot reliably render an HTML string).
+                // Noto Sans Devanagari ensures Marathi/Hindi glyphs are available in the PDF.
+                const pdfRoot = document.createElement('div');
+                pdfRoot.innerHTML = finalPdfContent;
+                pdfRoot.style.cssText = [
+                    'position:fixed', 'left:0', 'top:0', 'z-index:-9999',
+                    'width:794px', 'box-sizing:border-box', 'background:#ffffff',
+                    'color:#111827', 'font-family:"Noto Sans Devanagari","Noto Sans",Arial,sans-serif',
+                    'font-size:14px', 'line-height:1.45'
+                ].join(';');
+                pdfRoot.querySelectorAll('*').forEach(el => {
+                    el.style.color = el.style.color || '#111827';
+                    el.style.fontFamily = '"Noto Sans Devanagari","Noto Sans",Arial,sans-serif';
+                });
+                document.body.appendChild(pdfRoot);
+
+                try {
+                    if (document.fonts && document.fonts.load) {
+                        await Promise.all([
+                            document.fonts.load('14px "Noto Sans Devanagari"'),
+                            document.fonts.load('14px "Noto Sans"')
+                        ]);
+                        await document.fonts.ready;
+                    }
+                    const options = {
+                        margin: [12, 10, 12, 10],
+                        filename: `Estimate_${data.estimateNumber}.pdf`,
+                        image: { type: 'jpeg', quality: 0.98 },
+                        html2canvas: {
+                            scale: 2, useCORS: true, scrollY: 0,
+                            backgroundColor: '#ffffff',
+                            onclone: clonedDoc => {
+                                clonedDoc.documentElement.style.fontFamily = '"Noto Sans Devanagari","Noto Sans",Arial,sans-serif';
+                            }
+                        },
+                        pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] },
+                        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+                    };
+                    await html2pdf().set(options).from(pdfRoot).save();
+                } finally {
+                    pdfRoot.remove();
+                }
             };
 
 
