@@ -764,8 +764,10 @@ erprizes.info" style="color: #333; text-decoration: none;">www.vaibhaventerprise
                 const options = {
                     margin: [12, 10, 12, 10],
                     filename: `Estimate_${data.estimateNumber}.pdf`,
-                    image: { type: 'jpeg', quality: 0.98 },
-                    html2canvas: { scale: 2, useCORS: true, scrollY: 0 },
+                    // PNG avoids JPEG compression blur around small text and Devanagari glyphs.
+                    image: { type: 'png' },
+                    // Render at higher resolution so text remains sharper in the A4 PDF.
+                    html2canvas: { scale: 3, useCORS: true, scrollY: 0, backgroundColor: '#ffffff' },
                     pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] },
                     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
                 };
