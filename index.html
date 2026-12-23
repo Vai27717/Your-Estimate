@@ -64,7 +64,7 @@
         window.veSignatureStore = (async () => {
             const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
             const db = getFirestore(app);
-            const companyDoc = doc(db, "apps", "vaibhav_enterprises_data");
+            const companyDoc = doc(db, "companySettings", "vaibhav_enterprises");
 
             return {
                 async loadCompanySignature() {
